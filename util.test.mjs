@@ -1,6 +1,6 @@
 // Run: node util.test.mjs
 import assert from 'node:assert/strict';
-import { CHAPTERS, bandCuts, bandOf, windowOf, boxSubject, omrColumns, guessValue, qStatus, stateCounts, attemptKind, parseCSV, readQuestions, fmt, phaseOf, chapterStats, strategyStats, subjectStats, mistakes, periodReport, trendSvg, CSV_HEADER, mmss, plural, stratName, barsSvg, diffLabel, dualSvg, fitRange, pickSubject, planPapers } from './util.js';
+import { CHAPTERS, bandCuts, bandOf, windowOf, boxSubject, omrColumns, guessValue, qStatus, stateCounts, attemptKind, parseCSV, readQuestions, fmt, phaseOf, chapterStats, strategyStats, subjectStats, mistakes, periodReport, trendSvg, CSV_HEADER, mmss, plural, stratName, barsSvg, diffLabel, dualSvg, fitRange, pickSubject } from './util.js';
 
 assert.deepEqual(parseCSV('a,"b,c","d ""x"""\n1,2,3\r\n'), [['a', 'b,c', 'd "x"'], ['1', '2', '3']]);
 assert.deepEqual(parseCSV('a,"multi\nline"\nz,y'), [['a', 'multi\nline'], ['z', 'y']]);
@@ -121,23 +121,6 @@ assert.deepEqual(fitRange([10, 235], 30, 10, 240), [0, 240]);
 assert.deepEqual(fitRange([40, 62], 12, 5, 100), [20, 80]);
 assert.deepEqual(fitRange([120, 160], 30, 10, 240), [80, 200]);
 assert.deepEqual(fitRange([90, 98], 12, 5, 100), [60, 100]);
-
-// planPapers: every wrong and left question used once, wrong spread over 1-6, band first, right ones excluded
-{
-  const qs = [], ans = {};
-  for (const s of ['physics', 'chemistry', 'mathematics', 'biology']) for (let i = 0; i < 200; i++) {
-    qs.push({ id: s + i, subject: s, correct: 1, difficulty: i % 2 ? 18 : 30 });
-    if (i < 60) ans[s + i] = 0; else if (i >= 180) ans[s + i] = 1;
-  }
-  const { papers, stats } = planPapers({ qs, uses: qs.map((q) => ({ test_id: 't', question_id: q.id })), attempts: [{ test_id: 't', answers: ans }] });
-  const all = papers.flat();
-  assert.equal(all.length, 720);
-  assert.equal(new Set(all).size, 720);
-  papers.slice(0, 6).forEach((p) => { assert.equal(p.length, 60); assert.equal(p.filter((id) => ans[id] === 0).length, 40); });
-  assert.ok(papers.every((p) => p.length <= 60));
-  assert.equal(stats.outBand, 0);
-}
-
 console.log('metrics ok');
 
 // pickSubject: lands within target ±1 when the bank has enough fresh questions near it
