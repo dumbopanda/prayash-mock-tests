@@ -35,7 +35,7 @@
 </div>
 <script type="module">
 import { sb, rpc, currentUser, logout } from './shared.js';
-import { pickSubject, SUBJECTS, CHAPTERS, bandCuts, bandOf, STRATEGIES, stratName, esc, fmt, cap, when, stat, readQuestions, CSV_HEADER, pct, verdictOf, subjectStats, periodReport, trendSvg, areaSvg, dualSvg, diffLabel, barsSvg, mmss, plural } from './util.js';
+import { pickSubject, missedPick, SUBJECTS, CHAPTERS, bandCuts, bandOf, STRATEGIES, stratName, esc, fmt, cap, when, stat, readQuestions, CSV_HEADER, pct, verdictOf, subjectStats, periodReport, trendSvg, areaSvg, dualSvg, diffLabel, barsSvg, mmss, plural } from './util.js';
 
 try { screen.orientation?.unlock?.(); } catch { /* not supported */ } // admin: any orientation; only her test pages lock to landscape
 const $ = (s) => document.querySelector(s);
@@ -629,7 +629,7 @@ async function vTests() {
   const counts = (t) => SUBJECTS.map((s) => t.test_questions.filter((x) => x.questions.subject === s).length);
   view.innerHTML = `
     <div class="head"><div class="title"><h1>Tests</h1><span class="muted desc">Preview a test before publishing. She sees only published tests.</span></div></div>
-    <section class="sec"><div class="sec-h"><h2>${plural(data.length, 'test')}</h2><span class="grow"></span><button class="btn dark sm" id="new">New test</button></div><div class="sep">
+    <section class="sec"><div class="sec-h"><h2>${plural(data.length, 'test')}</h2><span class="grow"></span><button class="btn sm" id="rev" title="Draft paper from questions she got wrong or left, 15 per subject">Make revision paper</button> <button class="btn dark sm" id="new">New test</button></div><div class="sep">
       ${data.map((t) => { const n = counts(t), done = t.attempts.filter((a) => a.submitted_at && real.has(a.student_id)).length;
         return `<div class="trow"><div class="col"><span class="row tight"><b class="tt">${esc(t.title)}</b>${statusChip(t)}${n.every((c) => c === 15) ? '' : `<span class="chip warn">${n.join(' / ')} (P / C / M / B)</span>`}</span>
         <span class="muted">${when(t.start_at)}${t.end_at ? ` to ${when(t.end_at)}` : ''} · ${t.duration_min} min${t.omr_min ? ` incl. ${t.omr_min} OMR` : ''}${(() => { const v = t.test_questions.map((x) => x.questions.difficulty).filter((v) => v != null); return v.length ? ` · Difficulty ${r1(v.reduce((a, b) => a + b, 0) / v.length)}` : ''; })()} · +${[...new Set(t.test_questions.map((x) => x.questions.marks))].join('/') || 4} / −${t.neg_marks}${done ? ` · ${plural(done, 'attempt')}` : ''}${t.attempts.some((a) => !a.submitted_at) ? ' · one in progress' : ''}</span></div>
@@ -638,7 +638,8 @@ async function vTests() {
         ${t.attempts.length ? '' : `<button class="btn sm ghost danger" data-d="${t.id}">Delete</button>`}</span></div>`; }).join('') || '<p class="muted">No tests yet. Ask Claude to build one, or press New test.</p>'}
     </div></section>`;
   view.onclick = async (e) => {
-    const b = e.target.closest('[data-v],[data-e],[data-p],[data-d],#new'); if (!b) return;
+    const b = e.target.closest('[data-v],[data-e],[data-p],[data-d],#new,#rev'); if (!b) return;
+    if (b.id === 'rev') { b.disabled = true; await makeRevision(data); b.disabled = false; return; }
     if (b.id === 'new') return go('testform');
     if (b.dataset.v) { e.preventDefault(); return go('preview', b.dataset.v); }
     const t = data.find((x) => x.id === (b.dataset.e || b.dataset.p || b.dataset.d));
@@ -663,6 +664,29 @@ async function vTests() {
       toast('Test deleted'); vTests();
     }
   };
+}
+
+// Saves a draft "Revision n" test from her wrong and left questions; she sees it only after Publish.
+async function makeRevision(tests) {
+  const st = await sb.from('profiles').select('id').eq('role', 'student').eq('is_test', false);
+  const [qs, uses, att] = await Promise.all([
+    fetchAll(() => sb.from('questions').select('id,subject,question_keys(correct)').eq('hold', false).eq('in_syllabus', true).order('id')),
+    fetchAll(() => sb.from('test_questions').select('test_id,question_id').order('test_id').order('question_id')),
+    sb.from('attempts').select('test_id,answers').in('student_id', (st.data ?? []).map((p) => p.id)).not('submitted_at', 'is', null).order('submitted_at'),
+  ]);
+  const error = st.error || qs.error || uses.error || att.error;
+  if (error) return toast(error.message);
+  const revs = tests.filter((t) => /^Revision \d+$/.test(t.title));
+  const p = missedPick({ qs: qs.data.filter((q) => q.question_keys).map((q) => ({ id: q.id, subject: q.subject, correct: q.question_keys.correct })),
+    uses: uses.data, attempts: att.data, revision: new Set(revs.map((t) => t.id)) });
+  if (!p.ids.length) return toast('No wrong or left questions to use.');
+  const title = `Revision ${Math.max(0, ...revs.map((t) => Number(t.title.split(' ')[1]))) + 1}`;
+  const t = await sb.from('tests').insert({ title, start_at: new Date().toISOString(), duration_min: 120, omr_min: 10, neg_marks: 1, max_attempts: 1, cheat_flags: true, published: false, strategies: Object.keys(STRATEGIES) }).select('id').single();
+  if (t.error) return toast(t.error.message);
+  const tq = await sb.from('test_questions').insert(p.ids.map((id, i) => ({ test_id: t.data.id, question_id: id, position: i + 1 })));
+  if (tq.error) { await sb.from('tests').delete().eq('id', t.data.id); return toast(tq.error.message); }
+  await vTests();
+  toast(`${title} saved as draft: ${p.wrong} wrong, ${p.left} left, ${p.again} missed again.`);
 }
 
 // The whole paper as she will see it, with answers, plus a pre-publish checklist

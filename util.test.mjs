@@ -1,6 +1,6 @@
 // Run: node util.test.mjs
 import assert from 'node:assert/strict';
-import { CHAPTERS, bandCuts, bandOf, windowOf, boxSubject, omrColumns, guessValue, qStatus, stateCounts, attemptKind, parseCSV, readQuestions, fmt, phaseOf, chapterStats, strategyStats, subjectStats, mistakes, periodReport, trendSvg, CSV_HEADER, mmss, plural, stratName, barsSvg, diffLabel, dualSvg, fitRange, pickSubject } from './util.js';
+import { CHAPTERS, bandCuts, bandOf, windowOf, boxSubject, omrColumns, guessValue, qStatus, stateCounts, attemptKind, parseCSV, readQuestions, fmt, phaseOf, chapterStats, strategyStats, subjectStats, mistakes, periodReport, trendSvg, CSV_HEADER, mmss, plural, stratName, barsSvg, diffLabel, dualSvg, fitRange, pickSubject, missedPick } from './util.js';
 
 assert.deepEqual(parseCSV('a,"b,c","d ""x"""\n1,2,3\r\n'), [['a', 'b,c', 'd "x"'], ['1', '2', '3']]);
 assert.deepEqual(parseCSV('a,"multi\nline"\nz,y'), [['a', 'multi\nline'], ['z', 'y']]);
@@ -121,6 +121,19 @@ assert.deepEqual(fitRange([10, 235], 30, 10, 240), [0, 240]);
 assert.deepEqual(fitRange([40, 62], 12, 5, 100), [20, 80]);
 assert.deepEqual(fitRange([120, 160], 30, 10, 240), [80, 200]);
 assert.deepEqual(fitRange([90, 98], 12, 5, 100), [60, 100]);
+
+// missedPick: wrong before left; right and waiting ones excluded; missed again goes last
+{
+  const qs = ['w', 'l', 'r', 'x'].map((id) => ({ id, subject: 'physics', correct: 1 }));
+  const uses = qs.map((q) => ({ test_id: 't', question_id: q.id }));
+  const attempts = [{ test_id: 't', answers: { w: 0, r: 1, x: 0 } }];
+  assert.deepEqual(missedPick({ qs, uses, attempts, revision: new Set(), per: 3 }).ids.slice(2), ['l']);
+  uses.push({ test_id: 'v', question_id: 'x' });
+  assert.deepEqual(missedPick({ qs, uses, attempts, revision: new Set(['v']) }).ids, ['w', 'l']);
+  attempts.push({ test_id: 'v', answers: {} });
+  assert.deepEqual(missedPick({ qs, uses, attempts, revision: new Set(['v']) }).ids, ['w', 'l', 'x']);
+}
+
 console.log('metrics ok');
 
 // pickSubject: lands within target ±1 when the bank has enough fresh questions near it
