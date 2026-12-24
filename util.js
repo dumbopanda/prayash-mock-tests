@@ -365,25 +365,32 @@ export function pickSubject({ pool, counts, target: T, reuse = false, rnd = Math
   return { ids: picked.map((q) => q.id), reused: picked.filter((q) => q.used).map((q) => q.id), avg: m ? sum() / m : null, short };
 }
 
-// Revision paper from what she got wrong or left. Order: wrong, then left, then ones missed again in a Revision paper.
-// A question she has since got right drops out; one already waiting in an untaken Revision paper is skipped.
-// attempts: oldest first. uses: test_questions rows. revision: ids of Revision tests. qs: [{ id, subject, correct }].
-export function missedPick({ qs, uses, attempts, revision, per = 15, rnd = Math.random }) {
-  const byTest = new Map(), last = new Map(), again = new Set();
+// One-off: 12 papers from what she got wrong or left (latest attempt counts). Papers 1-6: wrong spread evenly,
+// topped up to 15 per subject with left ones nearest difficulty 17-19. Then the remaining left ones, max 60 a paper.
+export function planPapers({ qs, uses, attempts, rnd = Math.random }) {
+  const byTest = new Map(), last = new Map();
   uses.forEach((u) => byTest.set(u.test_id, [...(byTest.get(u.test_id) ?? []), u.question_id]));
   const key = new Map(qs.map((q) => [q.id, q.correct]));
   attempts.forEach((a) => (byTest.get(a.test_id) ?? []).forEach((id) => {
     const ch = a.answers?.[id];
     last.set(id, ch == null ? 'left' : ch === key.get(id) ? 'right' : 'wrong');
-    if (revision.has(a.test_id)) again.add(id);
   }));
-  const taken = new Set(attempts.map((a) => a.test_id));
-  const waiting = new Set(uses.filter((u) => revision.has(u.test_id) && !taken.has(u.test_id)).map((u) => u.question_id));
-  const rank = (id) => (again.has(id) ? 2 : last.get(id) === 'wrong' ? 0 : 1);
-  const picked = SUBJECTS.flatMap((s) => qs
-    .filter((q) => q.subject === s && (last.get(q.id) ?? 'right') !== 'right' && !waiting.has(q.id))
-    .map((q) => [rank(q.id), rnd(), q.id]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, per));
-  const n = [0, 0, 0];
-  picked.forEach((p) => n[p[0]]++);
-  return { ids: picked.map((p) => p[2]), wrong: n[0], left: n[1], again: n[2] };
+  const shuf = (a) => a.map((q) => [rnd(), q]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+  const far = (q) => (q.difficulty == null ? 1e9 : Math.max(0, 17 - q.difficulty, q.difficulty - 19));
+  const papers = Array.from({ length: 6 }, () => []), rest = [], stats = { wrong: 0, left: 0, inBand: 0, outBand: 0 };
+  SUBJECTS.forEach((s) => {
+    const mine = qs.filter((q) => q.subject === s);
+    const wrong = shuf(mine.filter((q) => last.get(q.id) === 'wrong'));
+    const left = shuf(mine.filter((q) => last.get(q.id) === 'left')).sort((a, b) => far(a) - far(b));
+    stats.wrong += wrong.length; stats.left += left.length;
+    papers.forEach((p, i) => {
+      const w = wrong.filter((_, k) => k % 6 === i), l = left.splice(0, Math.max(0, 15 - w.length));
+      l.forEach((q) => stats[far(q) ? 'outBand' : 'inBand']++);
+      p.push(...shuf([...w, ...l]).map((q) => q.id));
+    });
+    rest.push(...shuf(left));
+  });
+  const later = Array.from({ length: Math.ceil(rest.length / 60) }, () => []);
+  rest.forEach((q, i) => later[i % later.length].push(q.id)); // rest is grouped by subject, so each paper gets an even share
+  return { papers: [...papers, ...later], stats };
 }
